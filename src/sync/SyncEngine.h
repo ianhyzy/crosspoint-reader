@@ -2,10 +2,12 @@
 
 #include <KOReaderSyncClient.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 
 class Epub;
+class GfxRenderer;
 struct CrossPointPosition;
 struct SavedProgressPosition;
 
@@ -36,6 +38,11 @@ struct Pull {
 // C3 callers hold a FrameBufferLoan with rendering locked until this returns.
 Pull pull(const std::string& bookPath, bool smartSync);
 
+// Maps a server record into the book. The hints are the local spine and its page
+// count. Borrows the framebuffer as prepareSleepSync() does.
+CrossPointPosition mapRemote(const std::shared_ptr<Epub>& epub, const KOReaderProgress& progress, GfxRenderer& renderer,
+                             int spineHint, int totalPagesHint);
+
 // Uploads the position the user or smart sync chose.
 KOReaderSyncClient::Error push(const KOReaderProgress& progress);
 
@@ -62,5 +69,11 @@ bool prepareSleepSync();
 // for a manual sync. The caller has WiFi up; C3 callers also hold a
 // FrameBufferLoan with rendering locked, as for pull().
 void syncOnSleep();
+
+// Sync While Charging: for the most recent books, saves the server position
+// when it is further ahead, as Smart sync does. Never uploads progress; the
+// pull still sends queued sync extensions (clippings, bookmarks). Same caller
+// contract as prepareSleepSync(), with WiFi up.
+void pullRecentBooks(GfxRenderer& renderer);
 
 }  // namespace syncEngine

@@ -224,20 +224,7 @@ void KOReaderSyncActivity::performSync() {
     GfxRenderer::FrameBufferLoan loan(renderer);
 
     const auto mapRemoteProgress = [&](const KOReaderProgress& progress) {
-      // The standard KOReader progress XPath is the authoritative content anchor.
-      // The CrossPoint server's existing rich page hints remain a legacy fallback.
-      const SavedProgressPosition koPos = {progress.progress, progress.percentage};
-      CrossPointPosition mapped =
-          ProgressMapper::toCrossPoint(epub, koPos, renderer, localPosition.spineIndex, localPosition.totalPages);
-      if (!mapped.hasVisibleTextOffset && progress.position.has_value()) {
-        // toCrossPoint above already tried koPos.xpath; if the rich position carries the same XPath,
-        // tell fromRichPosition to skip re-resolving it and use its page hints directly.
-        const bool sameXPath = progress.position->xpath == progress.progress;
-        if (const auto richMapped = ProgressMapper::fromRichPosition(epub, *progress.position, renderer, sameXPath)) {
-          mapped = *richMapped;
-        }
-      }
-      return mapped;
+      return syncEngine::mapRemote(epub, progress, renderer, localPosition.spineIndex, localPosition.totalPages);
     };
 
     remotePosition = mapRemoteProgress(remoteProgress);

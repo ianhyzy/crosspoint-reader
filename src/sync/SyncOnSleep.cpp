@@ -1,15 +1,19 @@
 #include <CrossPointPosition.h>
 #include <Epub.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
+#include <ProgressComparison.h>
 #include <ProgressMapper.h>
 
 #include <memory>
 #include <optional>
 #include <utility>
 
+#include "RecentBooksStore.h"
 #include "SyncEngine.h"
+#include "activities/reader/EpubReaderUtils.h"
 
 namespace {
 struct SleepBook {
@@ -124,4 +128,94 @@ void syncEngine::syncOnSleep() {
   progress.document = remote.documentHash;
   const KOReaderSyncClient::Error result = push(progress);
   LOG_INF("SYNC", "Sync on sleep: progress upload result=%d", result);
+}
+
+CrossPointPosition syncEngine::mapRemote(const std::shared_ptr<Epub>& epub, const KOReaderProgress& progress,
+                                         GfxRenderer& renderer, const int spineHint, const int totalPagesHint) {
+  // The standard KOReader progress XPath is the authoritative content anchor.
+  // The CrossPoint server's existing rich page hints remain a legacy fallback.
+  const SavedProgressPosition koPos = {progress.progress, progress.percentage};
+  CrossPointPosition mapped = ProgressMapper::toCrossPoint(epub, koPos, renderer, spineHint, totalPagesHint);
+  if (!mapped.hasVisibleTextOffset && progress.position.has_value()) {
+    // toCrossPoint above already tried koPos.xpath; if the rich position carries the same XPath,
+    // tell fromRichPosition to skip re-resolving it and use its page hints directly.
+    const bool sameXPath = progress.position->xpath == progress.progress;
+    if (const auto richMapped = ProgressMapper::fromRichPosition(epub, *progress.position, renderer, sameXPath)) {
+      mapped = *richMapped;
+    }
+  }
+  return mapped;
+}
+
+namespace {
+// ponytail: fixed at 3 to bound hashing and requests per wake; make it a setting if people read more in parallel.
+constexpr int CHARGING_SYNC_BOOKS = 3;
+
+// Same layout as EpubReaderActivity::onEnter() and loadBookProgress() read; change all three together.
+bool readLocalPosition(const Epub& epub, CrossPointPosition& position) {
+  HalFile f;
+  if (!Storage.openFileForRead("SYNC", epub.getCachePath() + "/progress.bin", f)) return false;
+  uint8_t data[10];
+  const int size = f.read(data, sizeof(data));
+  f.close();
+  if (size != 4 && size != 6 && size != 10) return false;
+  position = {};
+  position.spineIndex = data[0] | (data[1] << 8);
+  position.pageNumber = data[2] | (data[3] << 8);
+  if (position.pageNumber == UINT16_MAX) position.pageNumber = 0;
+  if (size >= 6) position.totalPages = data[4] | (data[5] << 8);
+  if (size == 10) {
+    position.visibleTextOffset = static_cast<uint32_t>(data[6]) | (static_cast<uint32_t>(data[7]) << 8) |
+                                 (static_cast<uint32_t>(data[8]) << 16) | (static_cast<uint32_t>(data[9]) << 24);
+    position.hasVisibleTextOffset = true;
+  }
+  position.hasResolvedSpineIndex = true;
+  position.hasMappedPage = position.totalPages > 0;
+  return true;
+}
+
+void pullBook(const std::string& path, GfxRenderer& renderer) {
+  auto epub = std::make_shared<Epub>(path, "/.crosspoint");
+  CrossPointPosition local;
+  if (!readLocalPosition(*epub, local)) return;  // never opened here
+
+  const syncEngine::Pull pull = syncEngine::pull(path, true);
+  if (pull.documentHash.empty() || !pull.extensionsSynced || pull.result != KOReaderSyncClient::OK) {
+    LOG_INF("SYNC", "Charging sync: %s skipped (result=%d)", path.c_str(), pull.result);
+    return;
+  }
+  // Metadata only, as the manual sync does: no CSS, and no cache rebuild when it is missing.
+  if (!epub->load(false, true) || local.spineIndex >= epub->getSpineItemsCount()) return;
+
+  const float localFraction = local.totalPages > 0 ? static_cast<float>(local.pageNumber) / local.totalPages : 0.0f;
+  const float localPercentage = epub->calculateProgress(local.spineIndex, localFraction);
+  CrossPointPosition remote = syncEngine::mapRemote(epub, pull.remote, renderer, local.spineIndex, local.totalPages);
+  float remotePercentage = pull.remote.percentage;
+  if (pull.alternate) {
+    const CrossPointPosition alternate =
+        syncEngine::mapRemote(epub, *pull.alternate, renderer, local.spineIndex, local.totalPages);
+    if (selectRemoteRecord(remote, remotePercentage, alternate, pull.alternate->percentage) ==
+        RemoteRecordChoice::Alternate) {
+      remote = alternate;
+      remotePercentage = pull.alternate->percentage;
+    }
+  }
+  if (compareProgress(local, localPercentage, remote, remotePercentage) != ProgressComparison::RemoteAhead) return;
+
+  std::optional<uint32_t> offset;
+  if (remote.hasVisibleTextOffset) offset = remote.visibleTextOffset;
+  const bool saved = EpubReaderUtils::saveProgress(*epub, remote.spineIndex, remote.pageNumber, 0, offset);
+  LOG_INF("SYNC", "Charging sync: %s moved to %.4f (saved=%d)", path.c_str(), remotePercentage, saved);
+}
+}  // namespace
+
+void syncEngine::pullRecentBooks(GfxRenderer& renderer) {
+  if (!KOREADER_STORE.hasCredentials()) return;
+  int pulled = 0;
+  for (const RecentBook& book : RECENT_BOOKS.getBooks()) {
+    if (pulled == CHARGING_SYNC_BOOKS) break;
+    if (!FsHelpers::hasEpubExtension(book.path) || !Storage.exists(book.path.c_str())) continue;
+    pulled++;
+    pullBook(book.path, renderer);
+  }
 }
