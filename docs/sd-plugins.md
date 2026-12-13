@@ -508,9 +508,9 @@ keeps it:
 
 `plugin` is the plugin's folder name. `since` is the dotted path, in a list
 item, to when that book was last read. The optional `url_path` replaces the
-plugin's `download.url_path`; one step of it may be `list[key=value]`, the
-first element of `list` whose `key` is `value`. Use it when a book can have
-several files and only one is an EPUB. Nothing is followed while
+plugin's `download.url_path`, for example to pick the EPUB with a
+`list[key=value]` step (see `catalog.path_match`) when the plugin itself does
+not. Nothing is followed while
 **Settings → Connectivity → Plugins** is off.
 
 With **Sync While Charging** on (not on X3 and X4), each timed wake fetches
