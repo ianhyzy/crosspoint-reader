@@ -1,11 +1,14 @@
 #pragma once
+#include <string>
+#include <vector>
 
-// Follows a plugin's reading list named in /.crosspoint/follow.json.
-// When the list's first book was read more recently than the one followed last,
-// it is downloaded if missing and becomes the open book. Needs WiFi.
+// Follows a plugin's reading list named in /.crosspoint/follow.json. The list's
+// first three books are downloaded when missing. With "open": true, the first
+// becomes the open book when it was read after the one followed last. Needs WiFi.
 namespace pluginfollow {
-
-// True when the open book changed.
-bool follow();
-
+struct Result {
+  bool opened = false;             // the open book changed
+  std::vector<std::string> books;  // the list's books that are on the SD card
+};
+Result follow();
 }  // namespace pluginfollow

@@ -25,9 +25,10 @@ using pluginhttp::Headers;
 using pluginhttp::substituteAll;
 
 constexpr size_t MAX_MANIFEST_SIZE = 8 * 1024;       // the catalog's manifest cap
-constexpr size_t MAX_RESPONSE = 16 * 1024;           // a one-item list
+constexpr size_t MAX_RESPONSE = 32 * 1024;           // a list of BOOKS items
+constexpr size_t BOOKS = 3;                          // books kept on the device from the list
 constexpr size_t MAX_URL_ANSWER = 48 * 1024;         // the catalog's cap for the same url_path request
-constexpr uint32_t MAX_DOWNLOAD_MS = 3 * 60 * 1000;  // a stalled server cannot hold the wake
+constexpr uint32_t MAX_DOWNLOAD_MS = 3 * 60 * 1000;  // all downloads of one wake: a stalled server cannot hold it
 // Which plugin list to follow; outside the plugin folder, so a plugin update keeps it.
 constexpr char SETTINGS_FILE[] = "/.crosspoint/follow.json";
 // The "since" value of the book followed last.
@@ -116,7 +117,8 @@ void writeSidecar(JsonVariantConst sidecar, const Context& ctx, const std::strin
 // The catalog's download without its UI. ponytail: no password-grant token
 // refresh and no backoff; a failed download is retried from the start on every wake.
 bool download(const std::string& pluginName, JsonVariantConst dl, JsonVariantConst follow, const Context& ctx,
-              const std::string& dest) {
+              const std::string& dest, const uint32_t start) {
+  if (millis() - start > MAX_DOWNLOAD_MS) return false;
   pluginhttp::RequestSpec req;
   pluginhttp::readRequest(dl, "GET", req);
   const std::string requestUrl = ctx.sub(req.url);
@@ -140,7 +142,6 @@ bool download(const std::string& pluginName, JsonVariantConst dl, JsonVariantCon
   if (fileUrl.empty()) return false;
 
   bool cancel = false;
-  const uint32_t start = millis();
   const auto deadline = [&cancel, start](size_t, size_t) { cancel = cancel || millis() - start > MAX_DOWNLOAD_MS; };
   const auto result = HttpDownloader::downloadToFile(pluginhttp::escapeUrl(fileUrl), dest, deadline, &cancel,
                                                      ctx.sub(dl["username"] | ""), ctx.sub(dl["password"] | ""),
@@ -161,8 +162,9 @@ bool download(const std::string& pluginName, JsonVariantConst dl, JsonVariantCon
   return true;
 }
 
-bool followPlugin(const std::string& pluginName, const std::string& pluginDir, JsonVariantConst follow,
-                  const JsonDocument& doc) {
+Result followPlugin(const std::string& pluginName, const std::string& pluginDir, JsonVariantConst follow,
+                    const JsonDocument& doc) {
+  Result result;
   Context ctx;
   pluginhttp::loadConfigFile(pluginhttp::inPluginDir(pluginDir, doc["config"]["file"] | ""), ctx.config);
   pluginhttp::loadTokenFromFile(pluginhttp::inPluginDir(pluginDir, doc["token"]["file"] | ""),
@@ -178,56 +180,80 @@ bool followPlugin(const std::string& pluginName, const std::string& pluginDir, J
         pluginhttp::request(nullptr, ctx.sub(follow["url"] | ""), "GET", "", ctx.sub(headers), response, MAX_RESPONSE);
     if (status < 200 || status >= 300 || deserializeJson(list, response) != DeserializationError::Ok) {
       LOG_ERR("FLW", "Reading list failed: HTTP %d", status);
-      return false;
+      return result;
     }
   }
-  const JsonVariantConst first = pluginhttp::resolvePath(list.as<JsonVariantConst>(), browse["items"] | "")[0];
+  const JsonArrayConst items =
+      pluginhttp::resolvePath(list.as<JsonVariantConst>(), browse["items"] | "").as<JsonArrayConst>();
   JsonVariantConst fields = browse["fields"];
-  const auto field = [&first](const char* path) {
-    return path[0] ? pluginhttp::variantToString(pluginhttp::resolvePath(first, path)) : std::string();
-  };
-  ctx.item = {field(fields["id"] | ""), field(fields["title"] | "title"), field(fields["author"] | ""),
-              field(fields["url"] | "")};
-  const std::string since = field(follow["since"] | "");
-  if (ctx.item.title.empty() || since.empty()) return false;  // nothing in progress
-
-  // No state file yet: the first wake follows the list.
+  JsonVariantConst dl = doc["download"];
+  // No state file yet: the first wake follows the whole list.
   std::string followed;
   if (Storage.exists(STATE_FILE)) Storage.readFileToString("FLW", STATE_FILE, 64, followed);
-  // Fixed-width UTC times (ISO 8601) compare as text.
-  if (since <= followed) return false;
-
-  JsonVariantConst dl = doc["download"];
-  const std::string dest = destPath(pluginDir, dl, ctx);
-  if (dest.empty()) {
-    LOG_ERR("FLW", "Refused download path for %s", ctx.item.title.c_str());
-    return false;
+  const uint32_t start = millis();
+  bool allOnCard = true;
+  std::string firstDest, firstSince;
+  for (size_t i = 0; i < items.size() && i < BOOKS; i++) {
+    const JsonVariantConst item = items[i];
+    const auto field = [&item](const char* path) {
+      return path[0] ? pluginhttp::variantToString(pluginhttp::resolvePath(item, path)) : std::string();
+    };
+    ctx.item = {field(fields["id"] | ""), field(fields["title"] | "title"), field(fields["author"] | ""),
+                field(fields["url"] | "")};
+    const std::string since = field(follow["since"] | "");
+    if (ctx.item.title.empty() || since.empty()) continue;
+    const std::string dest = destPath(pluginDir, dl, ctx);
+    if (dest.empty()) {
+      LOG_ERR("FLW", "Refused download path for %s", ctx.item.title.c_str());
+      continue;
+    }
+    // Fixed-width UTC times (ISO 8601) compare as text. A missing book not read since
+    // the last follow was deleted here, so it is not downloaded again.
+    if (!Storage.exists(dest.c_str())) {
+      if (since <= followed) continue;
+      if (!download(pluginName, dl, follow, ctx, dest, start)) {
+        allOnCard = false;
+        continue;
+      }
+    }
+    result.books.push_back(dest);
+    if (i == 0) {
+      firstDest = dest;
+      firstSince = since;
+    }
   }
-  if (!Storage.exists(dest.c_str()) && !download(pluginName, dl, follow, ctx, dest)) return false;
-  Storage.writeFile(STATE_FILE, String(since.c_str()));
-  if (APP_STATE.openEpubPath == dest) return false;
+  if (firstDest.empty() || firstSince <= followed) return result;
+  // Recorded even when not opening, so turning "open" on reacts only to new reading.
+  // Not past a failed download, so the next wake tries it again.
+  if (allOnCard) Storage.writeFile(STATE_FILE, String(firstSince.c_str()));
+  if (!(follow["open"] | false) || APP_STATE.openEpubPath == firstDest) return result;
 
-  LOG_INF("FLW", "Opening %s", dest.c_str());
-  APP_STATE.openEpubPath = dest;
+  LOG_INF("FLW", "Opening %s", firstDest.c_str());
+  APP_STATE.openEpubPath = firstDest;
   APP_STATE.lastSleepFromReader = true;  // wake into the book
   APP_STATE.saveToFile();
   std::string cover;  // keep the thumbnail of a book opened before
   for (const auto& book : RECENT_BOOKS.getBooks()) {
-    if (book.path == dest) cover = book.coverBmpPath;
+    if (book.path == firstDest) cover = book.coverBmpPath;
   }
-  RECENT_BOOKS.addBook(dest, ctx.item.title, ctx.item.author, cover);
-  return true;
+  const JsonVariantConst first = items[0];
+  const auto firstField = [&first](const char* path) {
+    return path[0] ? pluginhttp::variantToString(pluginhttp::resolvePath(first, path)) : std::string();
+  };
+  RECENT_BOOKS.addBook(firstDest, firstField(fields["title"] | "title"), firstField(fields["author"] | ""), cover);
+  result.opened = true;
+  return result;
 }
 
 }  // namespace
 
-bool follow() {
+Result follow() {
   std::string raw;
   JsonDocument settings;
-  if (!Storage.exists(SETTINGS_FILE) || !Storage.readFileToString("FLW", SETTINGS_FILE, 2048, raw)) return false;
+  if (!Storage.exists(SETTINGS_FILE) || !Storage.readFileToString("FLW", SETTINGS_FILE, 2048, raw)) return {};
   if (deserializeJson(settings, raw) != DeserializationError::Ok || !settings["url"].is<const char*>()) {
     LOG_ERR("FLW", "Unreadable %s", SETTINGS_FILE);
-    return false;
+    return {};
   }
   const std::string name = settings["plugin"] | "";
   const bool validName = !name.empty() && name.find('/') == std::string::npos && name != "..";
@@ -236,7 +262,7 @@ bool follow() {
   if (dir.empty() || !Storage.readFileToString("FLW", dir + "/device.json", MAX_MANIFEST_SIZE, raw) ||
       deserializeJson(doc, raw) != DeserializationError::Ok) {
     LOG_ERR("FLW", "Plugin not installed: %s", name.c_str());
-    return false;
+    return {};
   }
   return followPlugin(name, dir, settings.as<JsonVariantConst>(), doc);
 }
