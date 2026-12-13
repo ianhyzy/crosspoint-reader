@@ -488,6 +488,51 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
   Hidden files and folders (names that start with `.`) don't mark it, because
   the Library never lists them.
 
+### Following a reading list
+
+A file on the SD card, `/.crosspoint/follow.json`, names a plugin and one of
+its reading lists. It sits outside the plugin folder, so updating the plugin
+keeps it:
+
+```json
+{
+  "plugin": "cp-orbit",
+  "url": "{cfg.server}/api/v1/koreader/plugin/catalog/books?readStatus=reading&sort=recently_read&order=desc&format=epub&page=1&size=1",
+  "since": "lastReadAt",
+  "url_path": "files[format=epub].downloadUrl"
+}
+```
+
+`plugin` is the plugin's folder name. `since` is the dotted path, in a list
+item, to when that book was last read. The optional `url_path` replaces the
+plugin's `download.url_path`; one step of it may be `list[key=value]`, the
+first element of `list` whose `key` is `value`. Use it when a book can have
+several files and only one is an EPUB. Nothing is followed while
+**Settings → Connectivity → Plugins** is off.
+
+With **Sync While Charging** on (not on X3 and X4), each timed wake fetches
+`url` with the plugin's `browse` headers and reads its first item with the
+`browse` `items` and `fields` paths. Keep the list to one item: the answer may
+be at most 16KB. When that item's `since` value is greater than the one stored
+at the last follow, the book is downloaded to the folder and file name that
+**Fetch** uses, unless the file is already there, and a `book.downloaded`
+event is queued. The book then becomes the open book, so the device wakes into
+it. With the **Cover**, **Cover + Custom**, or **Cover + Transparent** sleep
+screen, its cover is drawn, after the usual "Entering sleep" message. A
+download that takes more than 3 minutes is stopped and tried again at the next
+wake.
+
+The first wake with no earlier follow opens the list's first book. After
+that, a book read on the device without syncing is not replaced, because the
+list's first item has not changed. `since` values are compared as plain text,
+so use fixed-width UTC times with the same precision on every item, such as
+`2026-12-12T08:00:00.000Z`.
+
+`url` gets the plugin's `{cfg.*}` and `{token}`. The `download` templates also get the
+item fields (`{id}`, `{title}`, `{author}`, `{url}` and their `_enc` forms), and
+the sidecar also gets `{md5}` and `{dest}`. A refused password-grant token is
+not refreshed; the next wake tries again.
+
 ### Heap budget (ESP32-C3, ~380KB total)
 
 - Manifest ≤ 8KB, token file ≤ 2KB, small API responses (auth, download-url

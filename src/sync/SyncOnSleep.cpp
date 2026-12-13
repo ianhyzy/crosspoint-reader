@@ -176,16 +176,19 @@ bool readLocalPosition(const Epub& epub, CrossPointPosition& position) {
 
 void pullBook(const std::string& path, GfxRenderer& renderer) {
   auto epub = std::make_shared<Epub>(path, "/.crosspoint");
-  CrossPointPosition local;
-  if (!readLocalPosition(*epub, local)) return;  // never opened here
+  CrossPointPosition local{};
+  // A book never opened here, such as one a plugin follow just downloaded, starts at the beginning.
+  // An unreadable position file skips the book rather than risk moving it back.
+  const bool opened = Storage.exists((epub->getCachePath() + "/progress.bin").c_str());
+  if (opened && !readLocalPosition(*epub, local)) return;
 
   const syncEngine::Pull pull = syncEngine::pull(path, true);
   if (pull.documentHash.empty() || !pull.extensionsSynced || pull.result != KOReaderSyncClient::OK) {
     LOG_INF("SYNC", "Charging sync: %s skipped (result=%d)", path.c_str(), pull.result);
     return;
   }
-  // Metadata only, as the manual sync does: no CSS, and no cache rebuild when it is missing.
-  if (!epub->load(false, true) || local.spineIndex >= epub->getSpineItemsCount()) return;
+  // Metadata only, as the manual sync does: no CSS. A book never opened here has no cache yet.
+  if (!epub->load(!opened, true) || local.spineIndex >= epub->getSpineItemsCount()) return;
 
   const float localFraction = local.totalPages > 0 ? static_cast<float>(local.pageNumber) / local.totalPages : 0.0f;
   const float localPercentage = epub->calculateProgress(local.spineIndex, localFraction);

@@ -569,6 +569,7 @@ std::string PluginCatalogActivity::substituted(std::string tpl, const Item* item
   return tpl;
 }
 
+// sync/PluginFollow.cpp mirrors this and the path checks in downloadBook().
 std::string PluginCatalogActivity::downloadDir() const {
   for (const auto& kv : config) {
     if (kv.first != "dest_dir" || kv.second.empty()) continue;

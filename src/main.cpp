@@ -55,12 +55,14 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "sync/PluginFollow.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
@@ -710,16 +712,20 @@ void setupDisplayAndFonts(bool seamless = false) {
   LOG_DBG("MAIN", "Fonts setup");
 }
 
-// Timer wake from Sync While Charging: sync without drawing, then sleep again.
-// The panel keeps the sleep screen. Unplugged, it sleeps with no timer.
+#if !FREEINK_MCU_C3
+// Timer wake from Sync While Charging: sync, then sleep again. The panel keeps
+// the sleep screen unless a plugin's follow list opened another book, whose
+// cover is then drawn. Unplugged, it sleeps with no timer.
 // ponytail: the power button is only checked once the sync ends, so a press
 // released during the sync is lost; poll it between books if that matters.
 static void runChargingSync() {
   LOG_INF("SLP", "Charging sync wake");
   if (gpio.isUsbConnected() && KOREADER_STORE.getSyncWhileCharging()) {
     setupDisplayAndFonts(true);
+    bool bookChanged = false;
     if (joinWifiForSleep(false)) {
       pluginevents::drain(nullptr, 4, SLEEP_DRAIN_LIMITS);
+      bookChanged = pluginfollow::follow();
       // Section layout depends on the viewport, as in the reader.
       ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
       RenderLock lock;
@@ -729,6 +735,14 @@ static void runChargingSync() {
     if (WiFi.getMode() != WIFI_MODE_NULL) {
       WiFi.disconnect(true);
       WiFi.mode(WIFI_OFF);
+    }
+    // Only the cover screens show the open book; the others need no redraw.
+    const auto screen = SETTINGS.sleepScreen;
+    if (bookChanged && (screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
+                        screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM ||
+                        screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT)) {
+      renderer.clearScreen();  // the sync used the buffer as scratch; nothing is retained
+      SleepActivity(renderer, mappedInputManager).onEnter();
     }
     display.deepSleep();
   }
@@ -741,6 +755,7 @@ static void runChargingSync() {
   armChargingSyncTimer();
   powerManager.startDeepSleep(gpio);
 }
+#endif
 
 void setup() {
   BoardConfig::holdPowerRails();
@@ -870,7 +885,9 @@ void setup() {
   // Restore the monotonic clock floor before anything reads time() (event
   // timestamps, loan-expiry checks).
   trustedtime::init();
+#if !FREEINK_MCU_C3
   if (wakeupReason == HalGPIO::WakeupReason::Timer) runChargingSync();
+#endif
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
   switch (wakeupReason) {
