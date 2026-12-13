@@ -113,24 +113,6 @@ void writeSidecar(JsonVariantConst sidecar, const Context& ctx, const std::strin
   }
 }
 
-// pluginhttp::resolvePath plus one "list[key=value]" step: the first element of
-// list whose key is value, e.g. "files[format=epub].downloadUrl".
-JsonVariantConst resolveMatch(JsonVariantConst root, const std::string& path) {
-  const size_t open = path.find('[');
-  const size_t eq = path.find('=', open);
-  const size_t close = path.find(']', open);
-  if (open == std::string::npos || eq == std::string::npos || close == std::string::npos || eq > close) {
-    return pluginhttp::resolvePath(root, path);
-  }
-  const std::string key = path.substr(open + 1, eq - open - 1);
-  const std::string value = path.substr(eq + 1, close - eq - 1);
-  const std::string rest = close + 2 <= path.size() ? path.substr(close + 2) : "";
-  for (JsonVariantConst item : pluginhttp::resolvePath(root, path.substr(0, open)).as<JsonArrayConst>()) {
-    if (pluginhttp::variantToString(item[key.c_str()]) == value) return pluginhttp::resolvePath(item, rest);
-  }
-  return JsonVariantConst();
-}
-
 // The catalog's download without its UI. ponytail: no password-grant token
 // refresh and no backoff; a failed download is retried from the start on every wake.
 bool download(const std::string& pluginName, JsonVariantConst dl, JsonVariantConst follow, const Context& ctx,
@@ -152,7 +134,7 @@ bool download(const std::string& pluginName, JsonVariantConst dl, JsonVariantCon
       LOG_ERR("FLW", "Download request failed: HTTP %d", status);
       return false;
     }
-    fileUrl = pluginhttp::variantToString(resolveMatch(answer.as<JsonVariantConst>(), urlPath));
+    fileUrl = pluginhttp::variantToString(pluginhttp::resolvePath(answer.as<JsonVariantConst>(), urlPath));
     sendHeaders = UrlUtils::resolveServerPath(fileUrl, requestUrl);
   }
   if (fileUrl.empty()) return false;
