@@ -197,6 +197,7 @@ Stock CrossPoint currently advertises these catalog capabilities:
 | `catalog.encoded_item_fields` | Download, sidecar, and details templates can use the percent-encoded item variables `{id_enc}`, `{title_enc}`, `{author_enc}`, and `{url_enc}`. | A catalog whose URLs carry item text can require this so older firmware, which would send the variable names literally, does not offer the entry. |
 | `catalog.list_index_mapping` | `browse.lists_url` can be fetched with `lists_headers` and read with `lists_items`/`lists_fields`, and lists can carry an `id` that fills `{list_id}` and `{list_id_enc}`. | A catalog can build its lists from a service's own folder or tag API, with the token in a header, without a separate server to reshape the answer. |
 | `catalog.list_requirements` | Static and fetched browse lists can declare an optional `requires` array of firmware capabilities; fetched lists can map its path via `lists_fields.requires`. | List discovery hides sections that require unsupported firmware behavior, without tying the index format to any specific plugin or firmware. |
+| `catalog.path_match` | In `download.url_path`, `browse.lists_items`, `browse.lists_fields`, and the paths read from a sign-in response, a step can be `list[key=value]`: the first element of the array `list` whose `key` field is `value`, such as `files[format=epub].downloadUrl`. A leading `[key=value]` searches a top-level array. Only string and integer fields match, as exact text, and the value cannot contain a dot. Without a match the path has no value. Item `fields`, `items`, compatibility paths, and `token.path` do not support it. | A catalog whose API lists a book's files in several formats can download the EPUB rather than whichever file comes first. |
 | `catalog.server_paths` | A JSON catalog accepts server paths (`/path`) where a response supplies a URL: the `download.url_path` answer, a fetched list `url`, and an item `details_url`. Each path is joined to the origin (scheme, host, and port) of the request that returned it. A `url_path` answer that is a server path is fetched with the download headers. | A catalog whose API answers with paths on its own server, rather than full URLs, works without a proxy that rewrites them. |
 
 Capability names describe firmware behavior available to the entire plugin system.
@@ -336,7 +337,9 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
                                             // returns a full URL
     "body": "{}",
     "url_path": "url",                      // response field with the file URL or a
-                                            // server path ("/files/1");
+                                            // server path ("/files/1"); with
+                                            // catalog.path_match, a step can pick an
+                                            // array element: "files[format=epub].url"
                                             // omit to treat "url" itself as the file URL
     "username": "{cfg.user}",              // optional HTTP Basic creds for the file GET
     "password": "{cfg.pass}",             // omit for token/header auth

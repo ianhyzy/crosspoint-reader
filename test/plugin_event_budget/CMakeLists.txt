@@ -8,6 +8,7 @@ target_include_directories(plugin_event_budget_arduinojson SYSTEM INTERFACE ${ar
 
 add_executable(PluginEventBudgetTest
   DrainTest.cpp
+  ResolvePathTest.cpp
   ${REPO_ROOT}/src/util/PluginEvents.cpp
   ${REPO_ROOT}/src/util/PluginHttp.cpp
 )
