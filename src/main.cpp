@@ -725,12 +725,13 @@ static void runChargingSync() {
     bool bookChanged = false;
     if (joinWifiForSleep(false)) {
       pluginevents::drain(nullptr, 4, SLEEP_DRAIN_LIMITS);
-      bookChanged = pluginfollow::follow();
+      const pluginfollow::Result followed = pluginfollow::follow();
+      bookChanged = followed.opened;
       // Section layout depends on the viewport, as in the reader.
       ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
       RenderLock lock;
       GfxRenderer::FrameBufferLoan loan(renderer);
-      syncEngine::pullRecentBooks(renderer);
+      syncEngine::pullRecentBooks(renderer, followed.books);
     }
     if (WiFi.getMode() != WIFI_MODE_NULL) {
       WiFi.disconnect(true);

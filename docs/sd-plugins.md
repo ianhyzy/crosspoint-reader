@@ -500,9 +500,10 @@ keeps it:
 ```json
 {
   "plugin": "cp-orbit",
-  "url": "{cfg.server}/api/v1/koreader/plugin/catalog/books?readStatus=reading&sort=recently_read&order=desc&format=epub&page=1&size=1",
+  "url": "{cfg.server}/api/v1/koreader/plugin/catalog/books?readStatus=reading&sort=recently_read&order=desc&format=epub&page=1&size=3",
   "since": "lastReadAt",
-  "url_path": "files[format=epub].downloadUrl"
+  "url_path": "files[format=epub].downloadUrl",
+  "open": false
 }
 ```
 
@@ -510,26 +511,30 @@ keeps it:
 item, to when that book was last read. The optional `url_path` replaces the
 plugin's `download.url_path`, for example to pick the EPUB with a
 `list[key=value]` step (see `catalog.path_match`) when the plugin itself does
-not. Nothing is followed while
+not. `open` (false when left out) makes the list's first book the open book;
+leave it off when reading several books at once. Nothing is followed while
 **Settings → Connectivity → Plugins** is off.
 
 With **Sync While Charging** on (not on X3 and X4), each timed wake fetches
-`url` with the plugin's `browse` headers and reads its first item with the
-`browse` `items` and `fields` paths. Keep the list to one item: the answer may
-be at most 16KB. When that item's `since` value is greater than the one stored
-at the last follow, the book is downloaded to the folder and file name that
-**Fetch** uses, unless the file is already there, and a `book.downloaded`
-event is queued. The book then becomes the open book, so the device wakes into
-it. With the **Cover**, **Cover + Custom**, or **Cover + Transparent** sleep
-screen, its cover is drawn, after the usual "Entering sleep" message. A
-download that takes more than 3 minutes is stopped and tried again at the next
-wake.
+`url` with the plugin's `browse` headers and reads up to three items with the
+`browse` `items` and `fields` paths. The answer may be at most 32KB, so ask
+the server for no more than three. Each book is downloaded to the folder and
+file name that **Fetch** uses, unless the file is already there, and a
+`book.downloaded` event is queued. A book deleted from the device is not
+downloaded again until it is read after the last follow. The same wake then fetches each of these
+books' positions, as it does for the recent books. Downloads stop after 3
+minutes in all and are tried again at the next wake.
 
-The first wake with no earlier follow opens the list's first book. After
-that, a book read on the device without syncing is not replaced, because the
-list's first item has not changed. `since` values are compared as plain text,
-so use fixed-width UTC times with the same precision on every item, such as
-`2026-12-12T08:00:00.000Z`.
+With `open` on, when the first item's `since` value is greater than the one
+stored at the last follow, that book becomes the open book, so the device
+wakes into it. With the **Cover**, **Cover + Custom**, or **Cover +
+Transparent** sleep screen, its cover is drawn, after the usual "Entering
+sleep" message. The stored value is updated even with `open` off, so turning
+it on reacts only to later reading. With no earlier follow, the first wake
+opens the list's first book. After that, a book read on the device without
+syncing is not replaced, because the list's first item has not changed.
+`since` values are compared as plain text, so use fixed-width UTC times with
+the same precision on every item, such as `2026-12-12T08:00:00.000Z`.
 
 `url` gets the plugin's `{cfg.*}` and `{token}`. The `download` templates also get the
 item fields (`{id}`, `{title}`, `{author}`, `{url}` and their `_enc` forms), and

@@ -7,6 +7,7 @@
 #include <ProgressComparison.h>
 #include <ProgressMapper.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -212,13 +213,17 @@ void pullBook(const std::string& path, GfxRenderer& renderer) {
 }
 }  // namespace
 
-void syncEngine::pullRecentBooks(GfxRenderer& renderer) {
+void syncEngine::pullRecentBooks(GfxRenderer& renderer, const std::vector<std::string>& alsoPull) {
   if (!KOREADER_STORE.hasCredentials()) return;
-  int pulled = 0;
+  std::vector<std::string> paths;
   for (const RecentBook& book : RECENT_BOOKS.getBooks()) {
-    if (pulled == CHARGING_SYNC_BOOKS) break;
-    if (!FsHelpers::hasEpubExtension(book.path) || !Storage.exists(book.path.c_str())) continue;
-    pulled++;
-    pullBook(book.path, renderer);
+    if (paths.size() == CHARGING_SYNC_BOOKS) break;
+    if (FsHelpers::hasEpubExtension(book.path) && Storage.exists(book.path.c_str())) paths.push_back(book.path);
   }
+  for (const std::string& path : alsoPull) {
+    if (FsHelpers::hasEpubExtension(path) && std::find(paths.begin(), paths.end(), path) == paths.end()) {
+      paths.push_back(path);
+    }
+  }
+  for (const std::string& path : paths) pullBook(path, renderer);
 }

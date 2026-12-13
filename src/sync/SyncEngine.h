@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 class Epub;
 class GfxRenderer;
@@ -70,10 +71,10 @@ bool prepareSleepSync();
 // FrameBufferLoan with rendering locked, as for pull().
 void syncOnSleep();
 
-// Sync While Charging: for the most recent books, saves the server position
-// when it is further ahead, as Smart sync does. Never uploads progress; the
+// Sync While Charging: for the most recent books and alsoPull, saves the server
+// position when it is further ahead, as Smart sync does. Never uploads progress; the
 // pull still sends queued sync extensions (clippings, bookmarks). Same caller
 // contract as prepareSleepSync(), with WiFi up.
-void pullRecentBooks(GfxRenderer& renderer);
+void pullRecentBooks(GfxRenderer& renderer, const std::vector<std::string>& alsoPull = {});
 
 }  // namespace syncEngine
