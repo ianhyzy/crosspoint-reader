@@ -68,7 +68,22 @@ JsonVariantConst resolvePath(JsonVariantConst node, const std::string& dotted) {
   splitPath(dotted, segs);
   for (const auto& seg : segs) {
     if (node.isNull()) break;
-    if (segIsIndex(seg)) {
+    const size_t open = seg.find('[');
+    const size_t eq = seg.find('=', open);
+    if (eq != std::string::npos && seg.back() == ']') {
+      // "list[key=value]": the first element of list whose key is value.
+      const JsonVariantConst list = open > 0 ? node[seg.substr(0, open).c_str()] : node;
+      const std::string key = seg.substr(open + 1, eq - open - 1);
+      const std::string value = seg.substr(eq + 1, seg.size() - eq - 2);
+      JsonVariantConst match;
+      for (JsonVariantConst item : list.as<JsonArrayConst>()) {
+        if (variantToString(item[key.c_str()]) == value) {
+          match = item;
+          break;
+        }
+      }
+      node = match;
+    } else if (segIsIndex(seg)) {
       node = node[atoi(seg.c_str())];
     } else {
       node = node[seg.c_str()];
@@ -174,7 +189,7 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
   if (file.empty()) return false;
   if (!allowedFile(file)) return false;
   JsonDocument doc;
-  // Build the nesting the read path expects (numeric segments unsupported).
+  // Build the nesting the read path expects (numeric and [key=value] steps unsupported).
   std::vector<std::string> segs;
   splitPath(path, segs);
   if (segs.empty()) return false;
