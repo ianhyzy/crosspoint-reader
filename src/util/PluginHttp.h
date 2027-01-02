@@ -27,7 +27,9 @@ using Headers = std::vector<std::pair<std::string, std::string>>;
 // Splits a dotted path ("authors.0.name") into segments.
 void splitPath(const std::string& dotted, std::vector<std::string>& out);
 
-// Resolves a dotted path against a parsed document.
+// Resolves a dotted path against a parsed document. A numeric step is an array
+// index; "list[key=value]" is the first element of list whose key is value.
+// Null when nothing matches.
 JsonVariantConst resolvePath(JsonVariantConst node, const std::string& dotted);
 
 // String or integral variant as text; "" for anything else.

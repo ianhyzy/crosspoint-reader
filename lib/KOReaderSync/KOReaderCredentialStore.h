@@ -47,6 +47,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   bool sendMetadata = true;                                         // Send document metadata with progress sync
   bool syncClippings = false;                                       // Opt-in crosspoint-sync extension
   bool syncOnSleep = false;                                         // Sync the open book when the device sleeps
+  bool syncWhileCharging = false;                                   // Wake on a timer in sleep while on USB power
+  uint8_t chargingSyncMinutes = 30;                                 // Timer interval for syncWhileCharging
   KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
   KOReaderServerType serverType = KOReaderServerType::CROSSPOINT;
 
@@ -107,6 +109,12 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
 
   void setSyncOnSleep(bool enabled) { syncOnSleep = enabled; }
   bool getSyncOnSleep() const { return syncOnSleep; }
+
+  void setSyncWhileCharging(bool enabled) { syncWhileCharging = enabled; }
+  bool getSyncWhileCharging() const { return syncWhileCharging; }
+  // Only 15, 30, 60 and 120 are offered; anything else reads as 30.
+  void setChargingSyncMinutes(uint8_t minutes) { chargingSyncMinutes = minutes; }
+  uint8_t getChargingSyncMinutes() const { return chargingSyncMinutes; }
 
   // Sync behavior
   void setSyncBehavior(KOReaderSyncBehavior behavior);

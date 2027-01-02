@@ -29,6 +29,8 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["sendMetadata"] = getSendMetadata();
   doc["syncClippings"] = getSyncClippings();
   doc["syncOnSleep"] = getSyncOnSleep();
+  doc["syncWhileCharging"] = getSyncWhileCharging();
+  doc["chargingSyncMinutes"] = getChargingSyncMinutes();
   doc["syncBehavior"] = static_cast<uint8_t>(getSyncBehavior());
   JsonArray headers = doc["headers"].to<JsonArray>();
   for (const auto& header : customHeaders) {
@@ -88,6 +90,11 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   setSendMetadata(doc["sendMetadata"] | false);
   setSyncClippings(doc["syncClippings"] | false);
   setSyncOnSleep(doc["syncOnSleep"] | false);
+  setSyncWhileCharging(doc["syncWhileCharging"] | false);
+  const uint8_t chargingMinutes = doc["chargingSyncMinutes"] | 30;
+  const bool offered =
+      chargingMinutes == 15 || chargingMinutes == 30 || chargingMinutes == 60 || chargingMinutes == 120;
+  setChargingSyncMinutes(offered ? chargingMinutes : 30);
 
   size_t headerIndex = 0;
   for (JsonObjectConst headerObj : doc["headers"].as<JsonArrayConst>()) {

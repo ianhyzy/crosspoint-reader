@@ -31,6 +31,7 @@
 #include <builtinFonts/all.h>
 #endif
 #include <esp_heap_caps.h>
+#include <esp_sleep.h>
 #include <esp_wifi.h>
 #include <time.h>
 
@@ -57,12 +58,15 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepActivity.h"
+#include "activities/reader/ReaderUtils.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "components/icons/hiResIcons.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "sync/PluginFollow.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
 #include "util/Gray16Tuning.h"
@@ -613,6 +617,17 @@ static bool holdSleepWhileUsbPowered() {
 }
 #endif
 
+// Sync While Charging: on USB power, the next sleep ends on a timer as well.
+// Not on C3 boards: no PSRAM for the headless sync, and not asked for there.
+static void armChargingSyncTimer() {
+#if !FREEINK_MCU_C3
+  if (!KOREADER_STORE.getSyncWhileCharging() || !gpio.isUsbConnected()) return;
+  const uint64_t minutes = KOREADER_STORE.getChargingSyncMinutes();
+  esp_sleep_enable_timer_wakeup(minutes * 60ULL * 1000000ULL);
+  LOG_INF("SLP", "Charging sync in %u min", static_cast<unsigned>(minutes));
+#endif
+}
+
 // Enter deep sleep mode
 #if FREEINK_DEVICE_PAPERS3
 // The side button cuts chip power for an instant instead of reaching a GPIO,
@@ -725,6 +740,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
+  armChargingSyncTimer();
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
 }
 
@@ -775,6 +791,52 @@ void setupDisplayAndFonts(bool seamless = false) {
 
   LOG_DBG("MAIN", "Fonts setup");
 }
+
+#if !FREEINK_MCU_C3
+// Timer wake from Sync While Charging: sync, then sleep again. The panel keeps
+// the sleep screen unless a plugin's follow list opened another book, whose
+// cover is then drawn. Unplugged, it sleeps with no timer.
+// ponytail: the power button is only checked once the sync ends, so a press
+// released during the sync is lost; poll it between books if that matters.
+static void runChargingSync() {
+  LOG_INF("SLP", "Charging sync wake");
+  if (gpio.isUsbConnected() && KOREADER_STORE.getSyncWhileCharging()) {
+    setupDisplayAndFonts(true);
+    bool bookChanged = false;
+    if (joinWifiForSleep(false)) {
+      pluginevents::drain(nullptr, 4, SLEEP_DRAIN_LIMITS);
+      const pluginfollow::Result followed = pluginfollow::follow();
+      bookChanged = followed.opened;
+      // Section layout depends on the viewport, as in the reader.
+      ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+      RenderLock lock;
+      GfxRenderer::FrameBufferLoan loan(renderer);
+      syncEngine::pullRecentBooks(renderer, followed.books);
+    }
+    if (WiFi.getMode() != WIFI_MODE_NULL) {
+      WiFi.disconnect(true);
+      WiFi.mode(WIFI_OFF);
+    }
+    // Only the cover screens show the open book; the others need no redraw.
+    const auto screen = SETTINGS.sleepScreen;
+    if (bookChanged && (screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
+                        screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM ||
+                        screen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT)) {
+      renderer.clearScreen();  // the sync used the buffer as scratch; nothing is retained
+      SleepActivity(renderer, mappedInputManager).onEnter();
+    }
+    display.deepSleep();
+  }
+  if (gpio.isPowerButtonPhysicallyPressed()) {
+    LOG_INF("SLP", "Power button held after charging sync; booting");
+    esp_restart();
+  }
+  halTiltSensor.deepSleep();
+  Storage.prepareForDeepSleep();
+  armChargingSyncTimer();
+  powerManager.startDeepSleep(gpio);
+}
+#endif
 
 void setup() {
   BoardConfig::holdPowerRails();
@@ -876,6 +938,8 @@ void setup() {
   // We need 6 open files concurrently when parsing a new chapter
   if (!Storage.begin()) {
     LOG_ERR("MAIN", "SD card initialization failed");
+    // An unattended timer wake must not light up an error; the next press shows it.
+    if (wakeupReason == HalGPIO::WakeupReason::Timer) powerManager.startDeepSleep(gpio);
     setupDisplayAndFonts(isSilentReboot);
     activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
     return;
@@ -927,6 +991,9 @@ void setup() {
   // Restore the monotonic clock floor before anything reads time() (event
   // timestamps, loan-expiry checks).
   trustedtime::init();
+#if !FREEINK_MCU_C3
+  if (wakeupReason == HalGPIO::WakeupReason::Timer) runChargingSync();
+#endif
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
   switch (wakeupReason) {
@@ -938,6 +1005,7 @@ void setup() {
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
         LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
         Storage.prepareForDeepSleep();
+        armChargingSyncTimer();
         powerManager.startDeepSleep(gpio);
       }
       break;

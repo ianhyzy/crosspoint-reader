@@ -206,6 +206,7 @@ Stock CrossPoint currently advertises these catalog capabilities:
 | `catalog.encoded_item_fields` | Download, sidecar, and details templates can use the percent-encoded item variables `{id_enc}`, `{title_enc}`, `{author_enc}`, and `{url_enc}`. | A catalog whose URLs carry item text can require this so older firmware, which would send the variable names literally, does not offer the entry. |
 | `catalog.list_index_mapping` | `browse.lists_url` can be fetched with `lists_headers` and read with `lists_items`/`lists_fields`, and lists can carry an `id` that fills `{list_id}` and `{list_id_enc}`. | A catalog can build its lists from a service's own folder or tag API, with the token in a header, without a separate server to reshape the answer. |
 | `catalog.list_requirements` | Static and fetched browse lists can declare an optional `requires` array of firmware capabilities; fetched lists can map its path via `lists_fields.requires`. | List discovery hides sections that require unsupported firmware behavior, without tying the index format to any specific plugin or firmware. |
+| `catalog.path_match` | In `download.url_path`, `browse.lists_items`, `browse.lists_fields`, and the paths read from a sign-in response, a step can be `list[key=value]`: the first element of the array `list` whose `key` field is `value`, such as `files[format=epub].downloadUrl`. A leading `[key=value]` searches a top-level array. Only string and integer fields match, as exact text, and the value cannot contain a dot. Without a match the path has no value. Item `fields`, `items`, compatibility paths, and `token.path` do not support it. | A catalog whose API lists a book's files in several formats can download the EPUB rather than whichever file comes first. |
 | `catalog.server_paths` | A JSON catalog accepts server paths (`/path`) where a response supplies a URL: the `download.url_path` answer, a fetched list `url`, and an item `details_url`. Each path is joined to the origin (scheme, host, and port) of the request that returned it. A `url_path` answer that is a server path is fetched with the download headers. | A catalog whose API answers with paths on its own server, rather than full URLs, works without a proxy that rewrites them. |
 
 Capability names describe firmware behavior available to the entire plugin system.
@@ -345,7 +346,9 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
                                             // returns a full URL
     "body": "{}",
     "url_path": "url",                      // response field with the file URL or a
-                                            // server path ("/files/1");
+                                            // server path ("/files/1"); with
+                                            // catalog.path_match, a step can pick an
+                                            // array element: "files[format=epub].url"
                                             // omit to treat "url" itself as the file URL
     "username": "{cfg.user}",              // optional HTTP Basic creds for the file GET
     "password": "{cfg.pass}",             // omit for token/header auth
@@ -496,6 +499,56 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
   Library index stale, so the book appears the next time the Library opens.
   Hidden files and folders (names that start with `.`) don't mark it, because
   the Library never lists them.
+
+### Following a reading list
+
+A file on the SD card, `/.crosspoint/follow.json`, names a plugin and one of
+its reading lists. It sits outside the plugin folder, so updating the plugin
+keeps it:
+
+```json
+{
+  "plugin": "cp-orbit",
+  "url": "{cfg.server}/api/v1/koreader/plugin/catalog/books?readStatus=reading&sort=recently_read&order=desc&format=epub&page=1&size=3",
+  "since": "lastReadAt",
+  "url_path": "files[format=epub].downloadUrl",
+  "open": false
+}
+```
+
+`plugin` is the plugin's folder name. `since` is the dotted path, in a list
+item, to when that book was last read. The optional `url_path` replaces the
+plugin's `download.url_path`, for example to pick the EPUB with a
+`list[key=value]` step (see `catalog.path_match`) when the plugin itself does
+not. `open` (false when left out) makes the list's first book the open book;
+leave it off when reading several books at once. Nothing is followed while
+**Settings → Connectivity → Plugins** is off.
+
+With **Sync While Charging** on (not on X3 and X4), each timed wake fetches
+`url` with the plugin's `browse` headers and reads up to three items with the
+`browse` `items` and `fields` paths. The answer may be at most 32KB, so ask
+the server for no more than three. Each book is downloaded to the folder and
+file name that **Fetch** uses, unless the file is already there, and a
+`book.downloaded` event is queued. A book deleted from the device is not
+downloaded again until it is read after the last follow. The same wake then fetches each of these
+books' positions, as it does for the recent books. Downloads stop after 3
+minutes in all and are tried again at the next wake.
+
+With `open` on, when the first item's `since` value is greater than the one
+stored at the last follow, that book becomes the open book, so the device
+wakes into it. With the **Cover**, **Cover + Custom**, or **Cover +
+Transparent** sleep screen, its cover is drawn, after the usual "Entering
+sleep" message. The stored value is updated even with `open` off, so turning
+it on reacts only to later reading. With no earlier follow, the first wake
+opens the list's first book. After that, a book read on the device without
+syncing is not replaced, because the list's first item has not changed.
+`since` values are compared as plain text, so use fixed-width UTC times with
+the same precision on every item, such as `2026-12-12T08:00:00.000Z`.
+
+`url` gets the plugin's `{cfg.*}` and `{token}`. The `download` templates also get the
+item fields (`{id}`, `{title}`, `{author}`, `{url}` and their `_enc` forms), and
+the sidecar also gets `{md5}` and `{dest}`. A refused password-grant token is
+not refreshed; the next wake tries again.
 
 ### Heap budget (ESP32-C3, ~380KB total)
 
